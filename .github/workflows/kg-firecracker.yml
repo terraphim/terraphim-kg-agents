@@ -1,0 +1,42 @@
+name: KG shared Firecracker
+
+on:
+  push:
+    branches: [task/kg-direct-firecracker]
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: kg-firecracker-linux-laptop-gpu
+  cancel-in-progress: false
+
+jobs:
+  workspace:
+    if: github.repository == 'terraphim/terraphim-kg-agents' && github.ref == 'refs/heads/task/kg-direct-firecracker'
+    runs-on:
+      group: kg-firecracker-only
+      labels: self-hosted
+    timeout-minutes: 15
+    steps:
+      - name: Verify the persistent KG workspace in Firecracker
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = terraphim-kg-firecracker-1
+          test "$(/usr/bin/uname -n)" = linux-laptop-gpu
+          test "$HOME" = /home/alex
+          XDG_RUNTIME_DIR="/run/user/$(/usr/bin/id -u)"
+          export XDG_RUNTIME_DIR
+          unit="kg-direct-github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.service"
+          trap '/usr/bin/systemctl --user stop "$unit" || true; exit 130' INT TERM
+          report=$(/usr/bin/systemd-run --user --quiet --collect --wait --pipe --unit="$unit" \
+            -p NoNewPrivileges=yes -p UMask=0077 -p KillMode=control-group \
+            -p RuntimeMaxSec=820 -p MemoryMax=7G -p CPUQuota=400% -p TasksMax=192 -p LimitCORE=0 \
+            /usr/bin/env -i HOME="$HOME" PATH=/usr/bin \
+            /usr/bin/python3 -B -s /home/alex/.local/share/terraphim-kg-shared/kg_shared_direct.py)
+          /usr/bin/python3 -I -c '
+          import json, sys
+          report = json.load(sys.stdin)
+          if report["sha"] != sys.argv[1]:
+              sys.exit("unexpected KG workflow commit")
+          print(json.dumps(report))' "$GITHUB_SHA" <<< "$report"
